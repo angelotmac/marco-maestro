@@ -29,7 +29,7 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN || '9175044056:AAHar1SCEmX1ScahnalgVmKLKMojW58a3X4';
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || 'AQ.Ab8RN6JkOqv6tkE4n0XJvD3LsdcW-3zt40hzyQpGnJnRgNqC5Q';
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 
 const kbPath = path.join(__dirname, 'Marco_Adamo_Knowledge_Base.md');
 let baseKnowledge = "";
@@ -109,7 +109,10 @@ function saveChatHistory(chatId, history) {
     fs.writeFileSync(p, JSON.stringify(lightweight, null, 2), 'utf8');
 }
 
-async function callGeminiModel(model, contents, timeoutMs = 35000) {
+async function callGeminiModel(model, contents, timeoutMs = 45000) {
+    if (!GEMINI_API_KEY) {
+        throw new Error('GEMINI_API_KEY mancante nelle variabili d ambiente su Render');
+    }
     const payload = {
         system_instruction: { parts: [{ text: systemInstruction }] },
         contents: contents,
@@ -117,7 +120,7 @@ async function callGeminiModel(model, contents, timeoutMs = 35000) {
             temperature: 0.75,
             topP: 0.95,
             thinking_config: {
-                thinking_budget: 1024
+                thinking_budget: 2048
             }
         }
     };
@@ -159,12 +162,12 @@ async function getMarcoResponse(chatId, userText, base64Media = null, mimeType =
     // Aggiunge alla cronologia
     history.push({ role: 'user', parts: currentParts });
 
-    // Modelli: 3.8-flash primario, poi 3.5-flash e 3-flash (massima profondità di ragionamento con thinking nativo)
+    // Modelli: massima profondità di ragionamento prima (3.8-flash -> 3.5-flash -> 3-flash-preview), lite solo come ultima spiaggia
     const candidateModels = [
-        { name: 'gemini-3.8-flash', timeout: 40000 },
-        { name: 'gemini-3.1-flash-lite', timeout: 35000 },
-        { name: 'gemini-3.5-flash', timeout: 35000 },
-        { name: 'gemini-3-flash-preview', timeout: 35000 }
+        { name: 'gemini-3.8-flash', timeout: 45000 },
+        { name: 'gemini-3.5-flash', timeout: 45000 },
+        { name: 'gemini-3-flash-preview', timeout: 45000 },
+        { name: 'gemini-3.1-flash-lite', timeout: 30000 }
     ];
 
     let replyText = null;
@@ -242,7 +245,9 @@ async function generateGoogleVoice(text) {
         'gemini-3.1-flash-tts-preview'
     ];
 
-    if (Date.now() > googleTtsCooldownUntil) {
+    if (!GEMINI_API_KEY) {
+        logMsg('[TTS] GEMINI_API_KEY mancante nelle variabili d ambiente su Render — impossibile usare Fenrir.');
+    } else if (Date.now() > googleTtsCooldownUntil) {
         for (const model of ttsModels) {
             try {
                 console.log(`Tentativo TTS Google (${speechText.length} caratteri) su ${model}...`);
@@ -535,6 +540,8 @@ async function pollUpdates() {
 // =================================================
 // SERVER HTTP (WEBHOOK + F9 CATTURA + LOGS + HEALTH)
 // =================================================
+let lastF9Timestamp = 0;
+
 const f9Server = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -571,6 +578,15 @@ const f9Server = http.createServer((req, res) => {
         req.on('end', async () => {
             try {
                 const imgBuf = Buffer.concat(chunks);
+                const now = Date.now();
+                if (now - lastF9Timestamp < 5000) {
+                    logMsg(`[F9 DEBOUNCE]: Scatto duplicato ignorato (${now - lastF9Timestamp}ms dal precedente).`);
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: true, skipped: true, message: 'Duplicato ignorato' }));
+                    return;
+                }
+                lastF9Timestamp = now;
+
                 logMsg(`\n=================================================`);
                 logMsg(`[HOTKEY F9/F10 RICEVUTO]: Screenshot cTrader (${imgBuf.length} bytes)!`);
                 logMsg(`=================================================`);
