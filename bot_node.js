@@ -2,6 +2,10 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const https = require('https');
+const dns = require('dns');
+if (typeof dns.setDefaultResultOrder === 'function') {
+    dns.setDefaultResultOrder('ipv4first');
+}
 const { execSync } = require('child_process');
 const { EdgeTTS } = require('@andresaya/edge-tts');
 
@@ -173,14 +177,14 @@ async function getMarcoResponse(chatId, userText, base64Media = null, mimeType =
     let replyText = null;
     for (const item of candidateModels) {
         try {
-            console.log(`[Chat ${chatId}] Generazione risposta con ${item.name}...`);
+            logMsg(`[Chat ${chatId}] Generazione risposta con ${item.name}...`);
             replyText = await callGeminiModel(item.name, history, item.timeout);
             if (replyText && replyText.trim().length > 0) {
-                console.log(`[Chat ${chatId}] Risposta generata con successo da ${item.name}!`);
+                logMsg(`[Chat ${chatId}] Risposta generata con successo da ${item.name} (${replyText.length} char)!`);
                 break;
             }
         } catch (e) {
-            console.log(`[Chat ${chatId}] Modello ${item.name} errore (${e.message}), provo fallback...`);
+            logMsg(`[Chat ${chatId}] Modello ${item.name} errore (${e.message}), provo fallback...`);
         }
     }
 
@@ -290,14 +294,14 @@ async function generateGoogleVoice(text) {
                     fs.writeFileSync(tmpRaw, Buffer.from(b64, 'base64'));
                     execSync(`"${ffmpegPath}" -y -f s16le -ar 24000 -ac 1 -i "${tmpRaw}" -c:a libopus -b:a 64k "${tmpOgg}"`);
                     if (fs.existsSync(tmpRaw)) fs.unlinkSync(tmpRaw);
-                    console.log(`Audio Google TTS Fenrir generato con successo (${model})!`);
+                    logMsg(`Audio Google TTS Fenrir generato con successo (${model})!`);
                     return tmpOgg;
                 }
             } catch (e) {
-                console.log(`Errore TTS su ${model} (${e.message}), provo successivo...`);
+                logMsg(`Errore TTS su ${model} (${e.message}), provo successivo...`);
             }
         }
-        console.log(`Tutti i modelli Google Fenrir non disponibili, imposto cooldown 15m.`);
+        logMsg(`Tutti i modelli Google Fenrir non disponibili, imposto cooldown 15m.`);
         googleTtsCooldownUntil = Date.now() + 15 * 60 * 1000;
     } else {
         console.log(`[TTS] Quota Google attiva in cooldown, passaggio istantaneo al motore Neurale.`);
@@ -326,32 +330,61 @@ async function generateGoogleVoice(text) {
 }
 
 async function sendTelegramMessage(chatId, text) {
-    const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, text: text })
-    });
-    return await res.json();
+    // Spezza eventuali messaggi oltre il limite Telegram (4096 char)
+    const chunks = [];
+    for (let i = 0; i < text.length; i += 3900) {
+        chunks.push(text.slice(i, i + 3900));
+    }
+    let lastJson = null;
+    for (const chunk of chunks) {
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+                const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ chat_id: chatId, text: chunk }),
+                    signal: AbortSignal.timeout(25000)
+                });
+                lastJson = await res.json();
+                if (lastJson.ok) {
+                    logMsg(`[Telegram sendMessage]: OK (${chunk.length} char, msg_id=${lastJson.result?.message_id})`);
+                    break;
+                } else {
+                    logMsg(`[Telegram sendMessage ERROR]: ${JSON.stringify(lastJson)}`);
+                }
+            } catch (err) {
+                const cause = err.cause ? ` (cause: ${err.cause.code || err.cause.message})` : '';
+                logMsg(`[Telegram sendMessage tentativo ${attempt}/3 fallito]: ${err.message}${cause}`);
+                if (attempt < 3) await new Promise(r => setTimeout(r, 1500));
+            }
+        }
+    }
+    return lastJson;
 }
 
 async function sendTelegramPhoto(chatId, imgBuf, caption = "") {
-    try {
-        const formData = new FormData();
-        formData.append('chat_id', chatId);
-        if (caption) formData.append('caption', caption);
-        formData.append('photo', new Blob([imgBuf], { type: 'image/jpeg' }), 'chart.jpg');
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            const formData = new FormData();
+            formData.append('chat_id', chatId);
+            if (caption) formData.append('caption', caption);
+            formData.append('photo', new Blob([imgBuf], { type: 'image/jpeg' }), 'chart.jpg');
 
-        const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendPhoto`, {
-            method: 'POST',
-            body: formData,
-            signal: AbortSignal.timeout(60000)
-        });
-        const json = await res.json();
-        console.log('[Telegram sendPhoto Result]:', json.ok ? 'OK: Foto inviata su Telegram!' : json);
-        return json;
-    } catch (err) {
-        console.error('Errore invio foto Telegram:', err.message);
+            const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendPhoto`, {
+                method: 'POST',
+                body: formData,
+                signal: AbortSignal.timeout(45000)
+            });
+            const json = await res.json();
+            logMsg('[Telegram sendPhoto Result]: ' + (json.ok ? 'OK: Foto inviata su Telegram!' : JSON.stringify(json)));
+            if (json.ok) return json;
+        } catch (err) {
+            const cause = err.cause ? ` (cause: ${err.cause.code || err.cause.message})` : '';
+            logMsg(`[Telegram sendPhoto tentativo ${attempt}/3 fallito]: ${err.message}${cause}`);
+            if (attempt < 3) await new Promise(r => setTimeout(r, 1500));
+        }
     }
+    return null;
 }
 
 async function processMarcoInteraction(chatId, userPrompt, base64Media = null, mimeType = null) {
@@ -360,12 +393,12 @@ async function processMarcoInteraction(chatId, userPrompt, base64Media = null, m
     try {
         replyText = await getMarcoResponse(chatId, userPrompt, base64Media, mimeType);
     } catch (err) {
-        console.error("Errore getMarcoResponse:", err.message);
+        logMsg("Errore getMarcoResponse: " + err.message);
         replyText = "Angelo mio, c'è stato un piccolo intoppo tecnico nell'elaborare la risposta. Rimandami il segnale o fammi un'altra domanda!";
     }
 
     if (replyText) {
-        console.log(`\n[Risposta di Marco inviata a Telegram]:\n${replyText}\n`);
+        logMsg(`[Risposta di Marco pronta (${replyText.length} char)], invio a Telegram...`);
         // 1. Invia testo completo
         await sendTelegramMessage(chatId, replyText);
 
@@ -375,11 +408,11 @@ async function processMarcoInteraction(chatId, userPrompt, base64Media = null, m
                 sendChatAction(chatId, "record_voice");
                 const oggPath = await generateGoogleVoice(replyText);
                 if (oggPath && fs.existsSync(oggPath)) {
-                    console.log("Invio nota vocale audio pulita su Telegram...");
+                    logMsg("Invio nota vocale audio pulita su Telegram...");
                     await sendVoiceMessage(chatId, oggPath, "🎙️ Ascolta il pensiero di Marco");
                 }
             } catch (err) {
-                console.error("Errore invio audio background:", err.message);
+                logMsg("Errore invio audio background: " + err.message);
             }
         })();
     }
@@ -389,21 +422,27 @@ async function processMarcoInteraction(chatId, userPrompt, base64Media = null, m
 async function sendVoiceMessage(chatId, oggFilePath, caption = "") {
     try {
         const oggBuf = fs.readFileSync(oggFilePath);
-        const formData = new FormData();
-        formData.append('chat_id', chatId);
-        if (caption) formData.append('caption', caption.substring(0, 1000));
-        formData.append('voice', new Blob([oggBuf], { type: 'audio/ogg' }), 'voice.ogg');
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+                const formData = new FormData();
+                formData.append('chat_id', chatId);
+                if (caption) formData.append('caption', caption.substring(0, 1000));
+                formData.append('voice', new Blob([oggBuf], { type: 'audio/ogg' }), 'voice.ogg');
 
-        const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendVoice`, {
-            method: 'POST',
-            body: formData,
-            signal: AbortSignal.timeout(60000)
-        });
-        const json = await res.json();
-        console.log('[Telegram sendVoice Result]:', json.ok ? 'OK: Nota vocale inviata con successo!' : json);
-        return json;
-    } catch (err) {
-        console.error('Errore invio vocale Telegram:', err.message);
+                const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendVoice`, {
+                    method: 'POST',
+                    body: formData,
+                    signal: AbortSignal.timeout(60000)
+                });
+                const json = await res.json();
+                logMsg('[Telegram sendVoice Result]: ' + (json.ok ? 'OK: Nota vocale inviata con successo!' : JSON.stringify(json)));
+                if (json.ok) return json;
+            } catch (err) {
+                const cause = err.cause ? ` (cause: ${err.cause.code || err.cause.message})` : '';
+                logMsg(`[Telegram sendVoice tentativo ${attempt}/2 fallito]: ${err.message}${cause}`);
+                if (attempt < 2) await new Promise(r => setTimeout(r, 1500));
+            }
+        }
     } finally {
         if (fs.existsSync(oggFilePath)) {
             try { fs.unlinkSync(oggFilePath); } catch (e) {}
