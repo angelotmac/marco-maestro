@@ -162,12 +162,12 @@ async function getMarcoResponse(chatId, userText, base64Media = null, mimeType =
     // Aggiunge alla cronologia
     history.push({ role: 'user', parts: currentParts });
 
-    // Modelli: massima profondità di ragionamento prima (3.8-flash -> 3.5-flash -> 3-flash-preview), lite solo come ultima spiaggia
+    // Modelli: ordine ottimizzato per profondità + reattività (verificato live: 3-flash-preview 200 OK in 6.4s con thinking 2048)
     const candidateModels = [
+        { name: 'gemini-3-flash-preview', timeout: 35000 },
         { name: 'gemini-3.8-flash', timeout: 45000 },
-        { name: 'gemini-3.5-flash', timeout: 45000 },
-        { name: 'gemini-3-flash-preview', timeout: 45000 },
-        { name: 'gemini-3.1-flash-lite', timeout: 30000 }
+        { name: 'gemini-3.5-flash', timeout: 40000 },
+        { name: 'gemini-3.1-flash-lite', timeout: 25000 }
     ];
 
     let replyText = null;
