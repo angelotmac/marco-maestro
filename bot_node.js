@@ -166,9 +166,11 @@ async function getMarcoResponse(chatId, userText, base64Media = null, mimeType =
     // Aggiunge alla cronologia
     history.push({ role: 'user', parts: currentParts });
 
-    // Modelli: ordine ottimizzato per profondità + reattività (verificato live: 3-flash-preview 200 OK in 6.4s con thinking 2048)
+    // Modelli: gemini-helium primario (più naturale e profondo), poi 4-helium, 3-flash-preview rapido, ecc.
     const candidateModels = [
-        { name: 'gemini-3-flash-preview', timeout: 35000 },
+        { name: 'gemini-helium', timeout: 55000 },
+        { name: 'gemini-4-helium', timeout: 35000 },
+        { name: 'gemini-3-flash-preview', timeout: 40000 },
         { name: 'gemini-3.8-flash', timeout: 45000 },
         { name: 'gemini-3.5-flash', timeout: 40000 },
         { name: 'gemini-3.1-flash-lite', timeout: 25000 }
@@ -243,10 +245,10 @@ async function generateGoogleVoice(text) {
     if (!speechText) return null;
 
     const ttsModels = [
-        'gemini-3.8-flash-lite-tts',
         'gemini-3.8-flash-tts',
-        'gemini-2.5-flash-preview-tts',
-        'gemini-3.1-flash-tts-preview'
+        'gemini-3.8-flash-lite-tts',
+        'gemini-3.1-flash-tts-preview',
+        'gemini-2.5-flash-preview-tts'
     ];
 
     if (!GEMINI_API_KEY) {
