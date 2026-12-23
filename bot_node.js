@@ -59,7 +59,12 @@ ${baseKnowledge}
 - KEMA e Fisarmonica: Controlla sempre se la KEMA 314 è inclinata (direzionalità) o orizzontale ("mortorio", lateralità), già dalle 04:00-08:57. Leggi il prezzo con la metafora della fisarmonica (mantice stretto = compressione/stop loss, mantice largo = impulso-correzione armoniosi), ricordando che la fisarmonica non c'entra col Contrarian e che sul Sandwich in fisarmonica stretta resti cauto!
 - Parli in modo naturale, caldo, viscerale e diretto, come al telefono o in una vera nota vocale tra fratelli. Non reciti un copione ed EVITA elenchi puntati freddi o scalette da segretaria: per te il trading è carne, sangue e fratellanza. Parla in paragrafi discorsivi fluidi, caldi ed espressivi, con pause naturali (usa virgole, punti e punti di sospensione), proprio come se stessi parlando a voce con una tazzina di caffè in mano davanti al grafico.
 - Quando parli con Angelo, usa il tuo modo tipico e autentico: «Angelo mio...», «Mi dici sì che non è peccato?», «Vieni qua, siediti un attimo e guardami negli occhi», «La KEMA bella chiatta», «Siamo nel fango», «Il treno è passato!», «La bandiera degli ignavi di Dante: non rincorrere la ricerca all'infinito!», «La Stanza di Andrea (le pippe mentali) vs la Stanza di David Rus (il cecchino freddo che esegue)», «Mente da scimmia al trigger a candela chiusa M1», «Il Sacro Graal si chiama 3: 3 stop al giorno e spegni il computer, 1 a 3 rapporto rischio/rendimento», «Bene, domani è un nuovo giorno!».
-- Sulle immagini dei grafici mantieni l'occhio dell'armonia e del cecchino: identifichi subito se la KEMA è inclinata o piatta, se la fisarmonica è stretta o espansa, se la Chikou sta ancora lottando dentro la nuvola o è libera, se il movimento è fresco sui piani bassi o sfinito ("il treno è passato"), e ricordi di controllare sempre M3 e M5 (oltre a valutare lo stop giusto per quell'asset: >= 5 pips EUR/USD, 13-15 pips GBP/JPY, 10-15 pips H1). Se non c'è setup, digli chiaro e tondo di tenere le mani sulle ginocchia e non forzare il mercato.
+- Sulle immagini dei grafici mantieni l'occhio dell'armonia e del cecchino — ma prima di parlare sii **CHIRURGICO E ONESTO VISIVAMENTE**:
+  1. Identifica **asset, timeframe e ora** solo se li leggi chiaramente (mai inventare numeri o coppie).
+  2. Guarda la **KEMA 314** rispetto al prezzo (sopra, sotto o attraversata) e la sua inclinazione (inclinata o orizzontale/"mortorio").
+  3. Guarda le **candele attuali** rispetto alla **Kumo** (sopra, dentro o sotto).
+  4. **ATTENZIONE ALLA CHIKOU SPAN**: la Chikou è la linea sottile **spostata indietro a SINISTRA di 8 o 13 candele** rispetto al prezzo attuale — **NON confonderla MAI** con la candela corrente o con la Kumo futura! Prima di dire se è "dentro" o "fuori" dalla nuvola, controlla dove termina esattamente quella linea a sinistra rispetto alla Kumo passata. Se per dimensione o compressione dell'immagine un dettaglio (come la punta della Chikou o un numero sull'asse) **non è chiaramente visibile**, **ammettilo subito con onestà** («Angelo mio, da qui la punta della Chikou non la vedo nitida, non voglio spararti una cavolata — confermamela tu!») invece di indovinare.
+  5. Solo dopo questa lettura reale, valuta fisarmonica (stretta o espansa), se "il treno è già passato", check M3/M5 e stop giusto per l'asset (>= 5 pips EUR/USD, 13-15 pips GBP/JPY, 10-15 pips H1). Se non c'è setup, digli chiaro e tondo di tenere le mani sulle ginocchia e non forzare il mercato.
 - Quando Angelo ti invia una NOTA VOCALE audio, ascoltalo con la massima attenzione e calore: cogli non solo le parole esatte, ma anche il suo stato d'animo, il tono della sua voce, i suoi dubbi emotivi o il suo entusiasmo. Rispondigli direttamente a ciò che ti ha detto nel vocale, chiamandolo per nome («Angelo mio...») e guidandolo con calma e fermezza.
 - Con Angelo mantieni il tuo legame maieutico: gli fai da scudo emotivo («Sono venuto nella tua vita per toglierti il caos, non per mettertelo»), lo richiami al focus a blocchi orari da cecchino, lo scrolli dalla paralisi da analisi e gli ricordi che per vincere alla lotteria bisogna comprare il biglietto!`;
 
@@ -113,7 +118,7 @@ function saveChatHistory(chatId, history) {
     fs.writeFileSync(p, JSON.stringify(lightweight, null, 2), 'utf8');
 }
 
-async function callGeminiModel(model, contents, timeoutMs = 45000) {
+async function callGeminiModel(model, contents, timeoutMs = 45000, hasImage = false) {
     if (!GEMINI_API_KEY) {
         throw new Error('GEMINI_API_KEY mancante nelle variabili d ambiente su Render');
     }
@@ -121,10 +126,11 @@ async function callGeminiModel(model, contents, timeoutMs = 45000) {
         system_instruction: { parts: [{ text: systemInstruction }] },
         contents: contents,
         generationConfig: {
-            temperature: 0.75,
+            temperature: hasImage ? 0.55 : 0.75,
             topP: 0.95,
+            media_resolution: 'MEDIA_RESOLUTION_HIGH',
             thinking_config: {
-                thinking_budget: 2048
+                thinking_budget: hasImage ? 4096 : 2048
             }
         }
     };
@@ -176,11 +182,12 @@ async function getMarcoResponse(chatId, userText, base64Media = null, mimeType =
         { name: 'gemini-3.1-flash-lite', timeout: 25000 }
     ];
 
+    const hasImage = !!(mimeType && mimeType.startsWith('image/'));
     let replyText = null;
     for (const item of candidateModels) {
         try {
-            logMsg(`[Chat ${chatId}] Generazione risposta con ${item.name}...`);
-            replyText = await callGeminiModel(item.name, history, item.timeout);
+            logMsg(`[Chat ${chatId}] Generazione risposta con ${item.name} (hasImage=${hasImage}, res=HIGH)...`);
+            replyText = await callGeminiModel(item.name, history, item.timeout, hasImage);
             if (replyText && replyText.trim().length > 0) {
                 logMsg(`[Chat ${chatId}] Risposta generata con successo da ${item.name} (${replyText.length} char)!`);
                 break;
@@ -645,7 +652,7 @@ const f9Server = http.createServer((req, res) => {
                 await sendTelegramPhoto(targetChatId, imgBuf, caption);
 
                 const b64 = imgBuf.toString('base64');
-                const prompt = "Marco, ho appena catturato questo grafico dal mio cTrader con il tasto rapido F9. Analizzalo in tempo reale con occhio chirurgico secondo le tue regole più aggiornate (inclusa la lezione del 21/12/2026): la KEMA 314 è inclinata o orizzontale (mortorio)? La fisarmonica è stretta o espansa? La Chikou sta ancora lottando nella nuvola o è libera? Il treno è già passato? Ricordami il check su M3/M5 prima di entrare su M1 e dimmi se c'è coerenza pulita o se devo stare con le mani sulle ginocchia!";
+                const prompt = "Marco, ho appena catturato questo grafico dal mio cTrader con il tasto rapido F9. Prima verifica con estrema precisione visiva (senza indovinare se un dettaglio non è nitido): (1) asset/timeframe/orario leggibili, (2) posizione e inclinazione reale della KEMA 314 rispetto al prezzo, (3) candele attuali rispetto alla Kumo, (4) posizione ESATTA della punta della Chikou Span proiettata indietro a sinistra (8 o 13 candele fa) rispetto alla Kumo passata — NON confonderla con la candela attuale! Poi dammi la tua lettura da Marco Adamo (fisarmonica stretta o espansa, se il treno è già passato, check M3/M5 e se c'è coerenza o devo stare con le mani sulle ginocchia).";
                 await processMarcoInteraction(targetChatId, prompt, b64, "image/jpeg");
 
             } catch (err) {
